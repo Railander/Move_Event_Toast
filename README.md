@@ -18,7 +18,7 @@ Any other input does the same.
 
 ## Compatibility
 
-- World of Warcraft: Midnight (12.1.5)
+- World of Warcraft: Midnight (12.1.7)
 - World of Warcraft: The War Within (11.2.7)
 
 ## Links

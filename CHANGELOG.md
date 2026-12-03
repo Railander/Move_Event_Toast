@@ -1,5 +1,9 @@
 # Move Event Toast Changelog
 
+## Unreleased
+
+- Updated for World of Warcraft: Midnight (12.1.7).
+
 ## v2.1.5
 - Fixed: turning toasts off while a toast that waits for you to close it was showing could leave the toast system stuck until `/reload` — no more toasts and no zone text. Disabling now dismisses the current toast the same way the game's own right-click does.
 - Fixed: with clickthrough on, Great Vault / weekly reward toasts no longer keep intercepting mouse clicks.
