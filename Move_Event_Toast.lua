@@ -6,17 +6,18 @@
 --
 -- Blizzard re-anchors the manager inside every DisplayToast (UpdateAnchor does
 -- ClearAllPoints + SetPoint back to TOP 0 -190, including per-texture-kit
--- custom offsets), and only there. Once positioned, the manager's own anchor
--- methods become no-ops (the originals are kept privately and every apply
--- goes through them), so no Blizzard re-anchor, UI reload pass or other
--- toast mover can displace it -- a placement lock. Post-hooks on
--- the manager's OnShow (the first toast of a chain: the manager was hidden)
--- and on its fastHide/hideAnim OnFinished (every chained toast: those run
--- ToastingEnded -> DisplayToast while the manager stays shown, so OnShow
--- never fires again) re-apply the saved position and the clickthrough state
--- onto each newly pooled toast. There is zero hooksecurefunc anywhere:
--- hooking Blizzard's DisplayToast Lua method would taint Blizzard's own
--- toast path and degrade restricted calls made from it while protected.
+-- custom offsets), and only there. Post-hooks on the manager's OnShow (the
+-- first toast of a chain: the manager was hidden) and on its fastHide/hideAnim
+-- OnFinished (every chained toast: those run ToastingEnded -> DisplayToast
+-- while the manager stays shown, so OnShow never fires again) re-apply the
+-- saved position and the clickthrough state onto each newly pooled toast.
+-- The manager's own methods are NEVER replaced: substituting SetPoint/
+-- ClearAllPoints taints the frame, and a tainted manager runs the restored
+-- position through a tainted DISPLAY_EVENT_TOASTS path -- which reaches the
+-- objective tracker's Maw-buff layout and throws on restricted auras. There
+-- is zero hooksecurefunc anywhere either: hooking Blizzard's DisplayToast Lua
+-- method would taint Blizzard's own toast path and degrade restricted calls
+-- made from it while protected.
 -- Everything is event driven: no polling and no per-frame code. /moveet
 -- opens the config window (with a move mode that makes the toast spot
 -- drag-movable), /moveet reset restores the defaults.
@@ -81,7 +82,6 @@ local options, refreshWindow; -- config window and its refresher, built below
 local MoveET_stateLoaded = false; -- db backfilled (pure Lua, always runs)
 local MoveET_hooksInstalled = false; -- post-hooks installed once (HookScript chains)
 local MoveET_captured = false; -- stock captured once (recapturing would adopt our moves)
-local MoveET_anchored = false; -- the manager's own anchor methods are no-ops (placement lock)
 local MoveET_moveModeOn = false; -- move mode: the green box + drag input are shown
 local MoveET_moveDragging = false; -- a drag gesture is in flight
 local MoveET_moveBox; -- green 50% box over the toast spot, marking its rect
@@ -91,11 +91,9 @@ local MoveET_grabDX, MoveET_grabDY; -- cursor offset from the anchor point at gr
 -- restores it (stock toast bodies are NOT mouse-enabled -- their clicks
 -- fall through to the manager, whose OnMouseDown is the right-click dismiss)
 local MoveET_stockMouse = setmetatable({}, { __mode = "k" });
--- stock layout, captured once at init: the game's own toast placement and
--- the manager's own anchor methods (every apply goes through these, so the
--- no-op lock never blocks us)
+-- stock placement, captured once at init (an earlier mover's spot is the
+-- reset target when there is one)
 local stockX, stockY = STOCK_X, STOCK_Y;
-local origClear, origSetPoint;
 
 -- ----------------------------------------------------------------------------
 -- core behavior: every op below just attempts. A call from any path --
@@ -107,24 +105,11 @@ local function MoveET_CaptureStock()
 	if MoveET_captured then
 		return;
 	end
-	origClear, origSetPoint = manager.ClearAllPoints, manager.SetPoint;
 	local _, _, _, x, y = manager:GetPoint(1);
 	if x ~= nil and y ~= nil then
 		stockX, stockY = MoveET_Round2(x), MoveET_Round2(y);
 	end
 	MoveET_captured = true;
-end
-
--- While positioned, the manager's own anchor methods are no-ops so neither
--- Blizzard's UpdateAnchor nor any other toast mover can displace it behind
--- our back. A placement lock, not a restriction gate: plain field writes.
-local function MoveET_SetLocked()
-	if MoveET_anchored or not MoveET_captured then
-		return;
-	end
-	MoveET_anchored = true;
-	manager.ClearAllPoints = function() end;
-	manager.SetPoint = function() end;
 end
 
 -- Re-apply the saved position over the manager's current anchor. A nil read
@@ -146,8 +131,8 @@ local function MoveET_ApplyPosition()
 		and MoveET_Round2(x) == db.x and MoveET_Round2(y) == db.y then
 		return;
 	end
-	origClear(manager);
-	origSetPoint(manager, "TOP", UIParent, "TOP", db.x, db.y);
+	manager:ClearAllPoints();
+	manager:SetPoint("TOP", UIParent, "TOP", db.x, db.y);
 end
 
 -- Mouse off, or back to the frame's own stock state (never forced on).
@@ -685,7 +670,6 @@ local function MoveET_EnsureInit()
 	if MoveET_stateLoaded then
 		MoveET_ApplyPosition(); -- positions over the login anchor
 		MoveET_ApplyDisable(); -- saved clickthrough/disable from the start
-		MoveET_SetLocked(); -- Blizzard re-anchors stop here from now on
 		if options then
 			options:ClearAllPoints();
 			options:SetPoint("CENTER", UIParent, "CENTER", db.win.x, db.win.y);
