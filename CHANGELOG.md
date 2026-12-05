@@ -1,5 +1,11 @@
 # Move Event Toast Changelog
 
+## v2.1.7
+
+- Fixed: dragging the toast box when the UI scale or screen size is temporarily unreadable can no longer push the toast off screen or outside the allowed coordinate range.
+- Fixed: using `/moveet` or `/moveet reset` very early during login now stays synced once saved settings finish loading.
+- Fixed: an interrupted configuration window build can no longer leave a broken half-built window open.
+
 ## v2.1.6
 
 - Updated for World of Warcraft: Midnight (12.1.7).

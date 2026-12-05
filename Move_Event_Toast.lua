@@ -291,13 +291,14 @@ local function MoveET_DragUpdate()
 	end
 	local pw, ph = UIParent:GetSize();
 	local cx, cy = MoveET_CursorXY();
-	if pw == nil or ph == nil or cx == nil or cy == nil then
-		-- cursor unreadable mid-drag: end the gesture, db keeps the last good spot
+	if pw == nil or ph == nil or cx == nil or cy == nil
+		or not (MoveET_Finite(pw) and MoveET_Finite(ph)) then
+		-- cursor or parent size unreadable mid-drag: end the gesture, db keeps the last good spot
 		MoveET_StopDrag();
 		return;
 	end
-	db.x = MoveET_Round2(cx - MoveET_grabDX - pw / 2);
-	db.y = MoveET_Round2(cy - MoveET_grabDY - ph);
+	db.x = math.max(-MAX_COORD, math.min(MAX_COORD, MoveET_Round2(cx - MoveET_grabDX - pw / 2)));
+	db.y = math.max(-MAX_COORD, math.min(MAX_COORD, MoveET_Round2(cy - MoveET_grabDY - ph)));
 	MoveET_ApplyPosition();
 	if refreshWindow then
 		refreshWindow(); -- the boxes (and the move box) update live while dragging
@@ -312,7 +313,8 @@ local function MoveET_BeginDrag()
 	-- ay = ph + y), so the grab is exact and the spot cannot jump
 	local pw, ph = UIParent:GetSize();
 	local cx, cy = MoveET_CursorXY();
-	if pw == nil or ph == nil or cx == nil or cy == nil then
+	if pw == nil or ph == nil or cx == nil or cy == nil
+		or not (MoveET_Finite(pw) and MoveET_Finite(ph)) then
 		return; -- unreadable: refuse the grab without touching anything
 	end
 	MoveET_grabDX = cx - (pw / 2 + db.x);
@@ -535,13 +537,6 @@ local function MoveET_BuildWindow()
 			self:StartMoving();
 		end
 	end);
-	if WorldFrame then
-		WorldFrame:HookScript("OnMouseUp", function()
-			if options and options:IsShown() then
-				MoveET_ClearBoxFocus();
-			end
-		end);
-	end
 
 	local close = CreateFrame("Button", nil, options, "UIPanelCloseButton");
 	close:SetPoint("TOPRIGHT", options, "TOPRIGHT", -4, -4);
@@ -601,6 +596,14 @@ local function MoveET_BuildWindow()
 		if MoveET_moveModeOn then
 			MoveET_SyncMoveBox(); -- the box follows typed/reset/dragged changes too
 		end
+	end
+
+	if WorldFrame then
+		WorldFrame:HookScript("OnMouseUp", function()
+			if options and options:IsShown() then
+				MoveET_ClearBoxFocus();
+			end
+		end);
 	end
 
 	options:SetScript("OnShow", refreshWindow);
@@ -665,7 +668,13 @@ local function MoveET_EnsureInit()
 	MoveET_CaptureStock();
 	MoveET_InstallHooks();
 	if not options then
-		pcall(MoveET_BuildWindow);
+		local builtOk = pcall(MoveET_BuildWindow);
+		if not builtOk and options then
+			-- half-built window: drop it so a later init retries from scratch
+			pcall(function() options:Hide(); end);
+			options = nil;
+			refreshWindow = nil;
+		end
 	end
 	if MoveET_stateLoaded then
 		MoveET_ApplyPosition(); -- positions over the login anchor
@@ -684,6 +693,13 @@ local MoveET_EventFrame = CreateFrame("Frame", "Move_Event_ToastEventFrame");
 MoveET_EventFrame:SetScript("OnEvent", function(self, event, arg1)
 	if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
 		self:UnregisterEvent("ADDON_LOADED");
+		-- a pre-SV slash may have published a fresh table that the client's
+		-- load then replaced: re-point to the live SavedVariables table when
+		-- the identity differs, so settings keep persisting
+		if MoveET_stateLoaded and type(_G[ADDON_NAME]) == "table" and _G[ADDON_NAME] ~= db then
+			db = _G[ADDON_NAME];
+			MoveET_Sanitize(db);
+		end
 		MoveET_LoadState();
 		MoveET_EnsureInit();
 	end
