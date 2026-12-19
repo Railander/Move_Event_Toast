@@ -71,7 +71,11 @@ end
 -- and every comparison against NaN is false: without this check a corrupt
 -- coordinate or window slot reaches SetPoint instead of healing.
 local function MoveET_Finite(v)
-	return v == v and v ~= math.huge and v ~= -math.huge;
+	return type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge;
+end
+
+local function MoveET_ValidCoord(v)
+	return MoveET_Finite(v) and v >= -MAX_COORD and v <= MAX_COORD;
 end
 
 -- Shared state. Declared HERE, above every function that reads or writes
@@ -81,6 +85,7 @@ local db; -- alias for the Move_Event_Toast SavedVariables table, set on ADDON_L
 local options, refreshWindow; -- config window and its refresher, built below
 local MoveET_stateLoaded = false; -- db backfilled (pure Lua, always runs)
 local MoveET_hooksInstalled = false; -- post-hooks installed once (HookScript chains)
+local MoveET_worldHooked = false; -- WorldFrame click-away hook installed once
 local MoveET_captured = false; -- stock captured once (recapturing would adopt our moves)
 local MoveET_moveModeOn = false; -- move mode: the green box + drag input are shown
 local MoveET_moveDragging = false; -- a drag gesture is in flight
@@ -106,7 +111,7 @@ local function MoveET_CaptureStock()
 		return;
 	end
 	local _, _, _, x, y = manager:GetPoint(1);
-	if x ~= nil and y ~= nil then
+	if MoveET_Finite(x) and MoveET_Finite(y) then
 		stockX, stockY = MoveET_Round2(x), MoveET_Round2(y);
 	end
 	MoveET_captured = true;
@@ -123,7 +128,7 @@ local function MoveET_ApplyPosition()
 		return;
 	end
 	local point, relativeTo, relativePoint, x, y = manager:GetPoint(1);
-	if x == nil or y == nil then
+	if not (MoveET_Finite(x) and MoveET_Finite(y)) then
 		return;
 	end
 	if point == "TOP" and relativePoint == "TOP" and relativeTo == UIParent
@@ -224,8 +229,8 @@ end
 local function MoveET_Sanitize(dbt)
 	dbt.x = MoveET_Round2(tonumber(dbt.x) or stockX);
 	dbt.y = MoveET_Round2(tonumber(dbt.y) or stockY);
-	if not MoveET_Finite(dbt.x) or dbt.x < -MAX_COORD or dbt.x > MAX_COORD then dbt.x = stockX; end
-	if not MoveET_Finite(dbt.y) or dbt.y < -MAX_COORD or dbt.y > MAX_COORD then dbt.y = stockY; end
+	if not MoveET_ValidCoord(dbt.x) then dbt.x = stockX; end
+	if not MoveET_ValidCoord(dbt.y) then dbt.y = stockY; end
 	dbt.clickthrough = dbt.clickthrough and true or false;
 	dbt.disable = dbt.disable and true or false;
 	if type(dbt.win) ~= "table" then
@@ -233,8 +238,8 @@ local function MoveET_Sanitize(dbt)
 	end
 	dbt.win.x = MoveET_Round2(tonumber(dbt.win.x) or 0);
 	dbt.win.y = MoveET_Round2(tonumber(dbt.win.y) or 0);
-	if not MoveET_Finite(dbt.win.x) then dbt.win.x = 0; end
-	if not MoveET_Finite(dbt.win.y) then dbt.win.y = 0; end
+	if not MoveET_ValidCoord(dbt.win.x) then dbt.win.x = 0; end
+	if not MoveET_ValidCoord(dbt.win.y) then dbt.win.y = 0; end
 end
 
 -- ----------------------------------------------------------------------------
@@ -334,31 +339,34 @@ local function MoveET_BuildMoveUI()
 	if MoveET_moveBox then
 		return;
 	end
-	MoveET_moveBox = CreateFrame("Frame", "Move_Event_ToastMoveBox", UIParent);
-	MoveET_moveBox:SetFrameStrata("BACKGROUND");
-	MoveET_moveBox:SetFrameLevel(1);
-	MoveET_moveBox:SetSize(BOX_W, BOX_H);
-	MoveET_moveBox:EnableMouse(false);
-	local tex = MoveET_moveBox:CreateTexture(nil, "BACKGROUND");
+	local box = CreateFrame("Frame", "Move_Event_ToastMoveBox", UIParent);
+	box:SetFrameStrata("BACKGROUND");
+	box:SetFrameLevel(1);
+	box:SetSize(BOX_W, BOX_H);
+	box:EnableMouse(false);
+	local tex = box:CreateTexture(nil, "BACKGROUND");
 	tex:SetColorTexture(0, 1, 0, 0.5);
 	tex:SetAllPoints();
-	MoveET_moveBox:Hide();
-	MoveET_moveInput = CreateFrame("Frame", "Move_Event_ToastMoveInput", UIParent);
-	MoveET_moveInput:SetFrameStrata("TOOLTIP");
-	MoveET_moveInput:SetFrameLevel(100);
-	MoveET_moveInput:SetSize(BOX_W, BOX_H);
-	MoveET_moveInput:EnableMouse(true);
-	MoveET_moveInput:SetScript("OnMouseDown", function(_, button)
+	box:Hide();
+	local input = CreateFrame("Frame", "Move_Event_ToastMoveInput", UIParent);
+	input:SetFrameStrata("TOOLTIP");
+	input:SetFrameLevel(100);
+	input:SetSize(BOX_W, BOX_H);
+	input:EnableMouse(true);
+	input:SetScript("OnMouseDown", function(_, button)
 		if button == "LeftButton" then
 			MoveET_BeginDrag();
 		end
 	end);
-	MoveET_moveInput:SetScript("OnMouseUp", function(_, button)
+	input:SetScript("OnMouseUp", function(_, button)
 		if button == "LeftButton" then
 			MoveET_EndDrag();
 		end
 	end);
-	MoveET_moveInput:Hide();
+	input:SetScript("OnHide", MoveET_StopDrag);
+	input:Hide();
+	MoveET_moveBox = box;
+	MoveET_moveInput = input;
 end
 
 local function MoveET_UpdateMoveButton()
@@ -399,6 +407,10 @@ local function MoveET_Reset()
 	MoveET_ApplyPosition();
 	MoveET_ApplyDisable();
 	if options then
+		if options.moving then
+			options.moving = false;
+			options:StopMovingOrSizing();
+		end
 		options:ClearAllPoints();
 		options:SetPoint("CENTER", UIParent, "CENTER", 0, 0);
 		if options.xBox then
@@ -459,7 +471,7 @@ local function MoveET_MakeCoordBox(key, x)
 	end
 	box:SetScript("OnEnterPressed", function(self)
 		local v = tonumber(self:GetText());
-		if db and v and v >= -MAX_COORD and v <= MAX_COORD then
+		if db and MoveET_ValidCoord(v) then
 			db[key] = MoveET_Round2(v);
 			MoveET_ApplyPosition();
 			if refreshWindow then
@@ -584,11 +596,13 @@ local function MoveET_BuildWindow()
 		if not db then
 			return;
 		end
-		if tonumber(options.xBox:GetText()) ~= db.x then
-			options.xBox:SetText(tostring(db.x));
+		local xText = tostring(db.x);
+		if options.xBox:GetText() ~= xText then
+			options.xBox:SetText(xText);
 		end
-		if tonumber(options.yBox:GetText()) ~= db.y then
-			options.yBox:SetText(tostring(db.y));
+		local yText = tostring(db.y);
+		if options.yBox:GetText() ~= yText then
+			options.yBox:SetText(yText);
 		end
 		options.clickBox:SetChecked(db.clickthrough);
 		options.disableBox:SetChecked(db.disable);
@@ -598,7 +612,8 @@ local function MoveET_BuildWindow()
 		end
 	end
 
-	if WorldFrame then
+	if WorldFrame and not MoveET_worldHooked then
+		MoveET_worldHooked = true;
 		WorldFrame:HookScript("OnMouseUp", function()
 			if options and options:IsShown() then
 				MoveET_ClearBoxFocus();
@@ -611,7 +626,7 @@ local function MoveET_BuildWindow()
 		-- closing with a coordinate box focused must hand the keyboard back
 		-- (a hidden focused EditBox keeps swallowing the player's typing)
 		MoveET_ClearBoxFocus();
-		-- hidden mid-move (Escape): finish the move so the spot is saved
+		-- hidden mid-move: finish the move so the spot is saved
 		if self.moving then
 			self:GetScript("OnMouseUp")(self, "LeftButton");
 		end

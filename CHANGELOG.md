@@ -1,5 +1,10 @@
 # Move Event Toast Changelog
 
+## v2.1.8
+
+- Fixed: `/moveet reset` now stops any active configuration-window drag before re-centering.
+- Fixed: invalid coordinate input (such as NaN or infinite values) is rejected consistently across both coordinate boxes.
+
 ## v2.1.7
 
 - Fixed: dragging the toast box when the UI scale or screen size is temporarily unreadable can no longer push the toast off screen or outside the allowed coordinate range.
